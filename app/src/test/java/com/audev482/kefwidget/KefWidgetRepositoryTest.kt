@@ -102,7 +102,7 @@ class KefWidgetRepositoryTest {
         val storage = FakeStorage()
         val gateway = FakeGateway()
         var widgetUpdates = 0
-        val repo = KefWidgetRepository(storage, gateway) { widgetUpdates++ }
+        val repo = KefWidgetRepository(storage, gateway, widgetUpdater = { widgetUpdates++ }, volumeDebounceMs = 0L)
 
         val result = repo.saveSpeaker("192.168.68.59")
         assertTrue(result.isSuccess)
@@ -118,7 +118,7 @@ class KefWidgetRepositoryTest {
     fun `remote actions update volume, mute, source, playback, and power`() = runTest {
         val storage = FakeStorage()
         val gateway = FakeGateway()
-        val repo = KefWidgetRepository(storage, gateway) {}
+        val repo = KefWidgetRepository(storage, gateway, widgetUpdater = {}, volumeDebounceMs = 0L)
         repo.saveSpeaker("192.168.68.59")
 
         repo.adjustVolume(+5)
@@ -151,7 +151,7 @@ class KefWidgetRepositoryTest {
     fun `offline speaker sets isOnline false with error message`() = runTest {
         val storage = FakeStorage()
         val gateway = FakeGateway()
-        val repo = KefWidgetRepository(storage, gateway) {}
+        val repo = KefWidgetRepository(storage, gateway, widgetUpdater = {}, volumeDebounceMs = 0L)
         repo.saveSpeaker("192.168.68.59")
 
         gateway.shouldFail = true

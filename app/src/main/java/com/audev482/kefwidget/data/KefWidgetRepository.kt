@@ -7,9 +7,15 @@ import com.kef.lsxii.model.DiscoveredSpeaker
 import com.kef.lsxii.model.enums.PhysicalSource
 import com.kef.lsxii.model.enums.PlaybackState
 import com.kef.lsxii.model.enums.SpeakerStatus
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
@@ -20,61 +26,59 @@ fun interface WidgetUpdater {
 class KefWidgetRepository(
     private val storage: KefWidgetStorage,
     private val gateway: KefSpeakerGateway,
-    private val widgetUpdater: WidgetUpdater
+    private val widgetUpdater: WidgetUpdater,
+    private val volumeDebounceMs: Long = 80L,
+    private val backgroundScope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 ) {
     private val _state = MutableStateFlow(KefWidgetUiState())
     val state: StateFlow<KefWidgetUiState> = _state.asStateFlow()
 
-    private val actionMutex = Mutex()
+    private val initMutex = Mutex()
+    private val stateLock = Any()
     private var initialized = false
+    private var pendingVolumeJob: Job? = null
 
-    suspend fun initialize(): KefWidgetUiState = actionMutex.withLock {
-        ensureInitializedLocked()
-    }
-
-    private suspend fun ensureInitializedLocked(): KefWidgetUiState {
-        if (!initialized) {
-            _state.value = storage.load()
-            initialized = true
+    suspend fun initialize(): KefWidgetUiState {
+        if (initialized) return _state.value
+        return initMutex.withLock {
+            if (!initialized) {
+                _state.value = storage.load()
+                initialized = true
+            }
+            _state.value
         }
-        return _state.value
     }
 
     suspend fun discoverSpeakers(): Result<List<DiscoveredSpeaker>> = runCatching {
         gateway.discoverSpeakers()
     }
 
-    suspend fun saveSpeaker(host: String, name: String = "", model: String = ""): Result<KefWidgetUiState> =
-        actionMutex.withLock {
-            ensureInitializedLocked()
-            val trimmedHost = host.trim()
-            if (trimmedHost.isBlank()) {
-                return@withLock Result.failure(IllegalArgumentException("Speaker IP cannot be empty"))
-            }
-
-            val (resolvedName, resolvedModel) = if (name.isBlank()) {
-                runCatching { gateway.fetchSpeakerInfo(trimmedHost) }.getOrDefault("" to "")
-            } else {
-                name to model
-            }
-
-            val updated = _state.value.copy(
-                config = SpeakerConfig(
-                    host = trimmedHost,
-                    name = resolvedName.ifBlank { name },
-                    model = resolvedModel.ifBlank { model }
-                )
-            )
-            persistAndNotify(updated)
-            refreshStateLocked()
+    suspend fun saveSpeaker(host: String, name: String = "", model: String = ""): Result<KefWidgetUiState> {
+        initialize()
+        val trimmedHost = host.trim()
+        if (trimmedHost.isBlank()) {
+            return Result.failure(IllegalArgumentException("Speaker IP cannot be empty"))
         }
 
-    suspend fun refreshState(): Result<KefWidgetUiState> = actionMutex.withLock {
-        ensureInitializedLocked()
-        refreshStateLocked()
+        val (resolvedName, resolvedModel) = if (name.isBlank()) {
+            runCatching { gateway.fetchSpeakerInfo(trimmedHost) }.getOrDefault("" to "")
+        } else {
+            name to model
+        }
+
+        val updated = _state.value.copy(
+            config = SpeakerConfig(
+                host = trimmedHost,
+                name = resolvedName.ifBlank { name },
+                model = resolvedModel.ifBlank { model }
+            )
+        )
+        persistAndNotify(updated)
+        return refreshState()
     }
 
-    private suspend fun refreshStateLocked(): Result<KefWidgetUiState> {
+    suspend fun refreshState(): Result<KefWidgetUiState> {
+        initialize()
         val host = _state.value.config.host
         if (host.isBlank()) return Result.success(_state.value)
 
@@ -91,17 +95,17 @@ class KefWidgetRepository(
             persistAndNotify(updated)
             updated
         }.onFailure { err ->
-            recordErrorLocked(err)
+            recordError(err)
         }
     }
 
-    suspend fun togglePower(): Result<KefWidgetUiState> = actionMutex.withLock {
-        ensureInitializedLocked()
+    suspend fun togglePower(): Result<KefWidgetUiState> {
+        initialize()
         val host = _state.value.config.host
-        if (host.isBlank()) return@withLock Result.success(_state.value)
+        if (host.isBlank()) return Result.success(_state.value)
 
         val turnOn = _state.value.live.status != SpeakerStatus.POWER_ON
-        runCatching {
+        return runCatching {
             gateway.setPower(host, turnOn)
             val optimistic = _state.value.copy(
                 live = _state.value.live.copy(
@@ -112,51 +116,78 @@ class KefWidgetRepository(
                 )
             )
             persistAndNotify(optimistic)
-            if (turnOn) refreshStateLocked().getOrDefault(optimistic) else optimistic
+            if (turnOn) refreshState().getOrDefault(optimistic) else optimistic
         }.onFailure { err ->
-            recordErrorLocked(err)
+            recordError(err)
         }
     }
 
-    suspend fun adjustVolume(delta: Int): Result<KefWidgetUiState> = actionMutex.withLock {
-        ensureInitializedLocked()
+    /**
+     * Updates the volume optimistically and immediately refreshes the widget, then coalesces
+     * rapid taps so only the latest target volume is sent to the speaker (never a queued burst).
+     */
+    suspend fun adjustVolume(delta: Int): Result<KefWidgetUiState> {
+        initialize()
         val host = _state.value.config.host
-        if (host.isBlank()) return@withLock Result.success(_state.value)
+        if (host.isBlank()) return Result.success(_state.value)
 
-        val current = _state.value.live
-        val target = KefWidgetDomain.clampVolume(current.volume + delta)
-        val optimistic = _state.value.copy(
-            live = current.copy(
-                volume = target,
-                lastNonZeroVolume = if (target > 0) target else current.lastNonZeroVolume,
-                isMuted = target == 0,
-                isOnline = true,
-                errorMessage = null,
-                lastUpdatedMs = System.currentTimeMillis()
+        val optimistic: KefWidgetUiState
+        val target: Int
+        synchronized(stateLock) {
+            val current = _state.value.live
+            target = KefWidgetDomain.clampVolume(current.volume + delta)
+            optimistic = _state.value.copy(
+                live = current.copy(
+                    volume = target,
+                    lastNonZeroVolume = if (target > 0) target else current.lastNonZeroVolume,
+                    isMuted = target == 0,
+                    isOnline = true,
+                    errorMessage = null,
+                    lastUpdatedMs = System.currentTimeMillis()
+                )
             )
-        )
-        // Update widget immediately for instant feedback before network round-trip
-        _state.value = optimistic
+            _state.value = optimistic
+        }
         widgetUpdater.updateWidgets(optimistic)
 
-        runCatching {
+        if (volumeDebounceMs <= 0L) {
+            return sendVolumeNow(host, target, optimistic)
+        }
+
+        val job = synchronized(stateLock) {
+            pendingVolumeJob?.cancel()
+            backgroundScope.launch {
+                delay(volumeDebounceMs)
+                sendVolumeNow(host, target, _state.value)
+            }.also { pendingVolumeJob = it }
+        }
+        job.join()
+        return Result.success(_state.value)
+    }
+
+    private suspend fun sendVolumeNow(
+        host: String,
+        target: Int,
+        snapshot: KefWidgetUiState
+    ): Result<KefWidgetUiState> {
+        return runCatching {
             gateway.setVolume(host, target)
-            storage.save(optimistic)
-            optimistic
+            storage.save(snapshot)
+            snapshot
         }.onFailure { err ->
-            recordErrorLocked(err)
+            recordError(err)
         }
     }
 
-    suspend fun toggleMute(): Result<KefWidgetUiState> = actionMutex.withLock {
-        ensureInitializedLocked()
+    suspend fun toggleMute(): Result<KefWidgetUiState> {
+        initialize()
         val host = _state.value.config.host
-        if (host.isBlank()) return@withLock Result.success(_state.value)
+        if (host.isBlank()) return Result.success(_state.value)
 
         val current = _state.value.live
         val nextMute = !current.isMuted
         val restoreVol = current.lastNonZeroVolume.coerceIn(1, 100)
-        runCatching {
+        return runCatching {
             gateway.setMute(host, nextMute, restoreVol)
             val newVolume = if (nextMute) 0 else restoreVol
             val newLastNonZero = if (nextMute && current.volume > 0) {
@@ -177,16 +208,16 @@ class KefWidgetRepository(
             persistAndNotify(optimistic)
             optimistic
         }.onFailure { err ->
-            recordErrorLocked(err)
+            recordError(err)
         }
     }
 
-    suspend fun selectSource(source: PhysicalSource): Result<KefWidgetUiState> = actionMutex.withLock {
-        ensureInitializedLocked()
+    suspend fun selectSource(source: PhysicalSource): Result<KefWidgetUiState> {
+        initialize()
         val host = _state.value.config.host
-        if (host.isBlank()) return@withLock Result.success(_state.value)
+        if (host.isBlank()) return Result.success(_state.value)
 
-        runCatching {
+        return runCatching {
             gateway.setSource(host, source)
             val optimistic = _state.value.copy(
                 live = _state.value.live.copy(
@@ -200,16 +231,16 @@ class KefWidgetRepository(
             persistAndNotify(optimistic)
             optimistic
         }.onFailure { err ->
-            recordErrorLocked(err)
+            recordError(err)
         }
     }
 
-    suspend fun playPause(): Result<KefWidgetUiState> = actionMutex.withLock {
-        ensureInitializedLocked()
+    suspend fun playPause(): Result<KefWidgetUiState> {
+        initialize()
         val host = _state.value.config.host
-        if (host.isBlank()) return@withLock Result.success(_state.value)
+        if (host.isBlank()) return Result.success(_state.value)
 
-        runCatching {
+        return runCatching {
             gateway.playPause(host)
             val nextPlayback = if (_state.value.live.isPlaying) {
                 PlaybackState.PAUSED
@@ -227,41 +258,44 @@ class KefWidgetRepository(
             persistAndNotify(optimistic)
             optimistic
         }.onFailure { err ->
-            recordErrorLocked(err)
+            recordError(err)
         }
     }
 
-    suspend fun nextTrack(): Result<KefWidgetUiState> = actionMutex.withLock {
-        ensureInitializedLocked()
+    suspend fun nextTrack(): Result<KefWidgetUiState> {
+        initialize()
         val host = _state.value.config.host
-        if (host.isBlank()) return@withLock Result.success(_state.value)
+        if (host.isBlank()) return Result.success(_state.value)
 
-        runCatching {
+        return runCatching {
             gateway.nextTrack(host)
-            refreshStateLocked().getOrDefault(_state.value)
+            refreshState().getOrDefault(_state.value)
         }.onFailure { err ->
-            recordErrorLocked(err)
+            recordError(err)
         }
     }
 
-    suspend fun previousTrack(): Result<KefWidgetUiState> = actionMutex.withLock {
-        ensureInitializedLocked()
+    suspend fun previousTrack(): Result<KefWidgetUiState> {
+        initialize()
         val host = _state.value.config.host
-        if (host.isBlank()) return@withLock Result.success(_state.value)
+        if (host.isBlank()) return Result.success(_state.value)
 
-        runCatching {
+        return runCatching {
             gateway.previousTrack(host)
-            refreshStateLocked().getOrDefault(_state.value)
+            refreshState().getOrDefault(_state.value)
         }.onFailure { err ->
-            recordErrorLocked(err)
+            recordError(err)
         }
     }
 
-    private suspend fun recordErrorLocked(err: Throwable) {
+    private suspend fun recordError(err: Throwable) {
+        val raw = err.cause?.message?.takeIf { it.isNotBlank() }
+            ?: err.message?.substringAfterLast(": ")?.takeIf { it.isNotBlank() }
+            ?: err.javaClass.simpleName
         val offline = _state.value.copy(
             live = _state.value.live.copy(
                 isOnline = false,
-                errorMessage = err.message ?: "Speaker unreachable"
+                errorMessage = raw
             )
         )
         persistAndNotify(offline)
