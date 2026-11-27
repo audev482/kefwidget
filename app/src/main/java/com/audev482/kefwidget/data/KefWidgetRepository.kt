@@ -33,10 +33,36 @@ class KefWidgetRepository(
     private val _state = MutableStateFlow(KefWidgetUiState())
     val state: StateFlow<KefWidgetUiState> = _state.asStateFlow()
 
+    private val _diagnostics = MutableStateFlow<List<String>>(emptyList())
+    val diagnostics: StateFlow<List<String>> = _diagnostics.asStateFlow()
+
     private val initMutex = Mutex()
     private val stateLock = Any()
     private var initialized = false
     private var pendingVolumeJob: Job? = null
+
+    fun clearDiagnostics() {
+        _diagnostics.value = emptyList()
+    }
+
+    private fun logEvent(source: String, detail: String) {
+        val ts = java.text.SimpleDateFormat("HH:mm:ss.SSS", java.util.Locale.US)
+            .format(java.util.Date())
+        val line = "[$ts] $source: $detail"
+        synchronized(stateLock) {
+            _diagnostics.value = (listOf(line) + _diagnostics.value).take(30)
+        }
+    }
+
+    private fun formatThrowable(err: Throwable): String {
+        val parts = mutableListOf<String>()
+        var cur: Throwable? = err
+        while (cur != null && parts.size < 4) {
+            parts.add("${cur.javaClass.simpleName}(${cur.message})")
+            cur = cur.cause
+        }
+        return parts.joinToString(" -> ")
+    }
 
     suspend fun initialize(): KefWidgetUiState {
         if (initialized) return _state.value
@@ -82,6 +108,7 @@ class KefWidgetRepository(
         val host = _state.value.config.host
         if (host.isBlank()) return Result.success(_state.value)
 
+        val t0 = System.currentTimeMillis()
         return runCatching {
             val fetched = gateway.fetchLiveState(host)
             val preservedLastNonZero = when {
@@ -93,8 +120,10 @@ class KefWidgetRepository(
                 live = fetched.copy(lastNonZeroVolume = preservedLastNonZero)
             )
             persistAndNotify(updated)
+            logEvent("refresh", "OK ${System.currentTimeMillis() - t0}ms vol=${fetched.volume} src=${fetched.source} status=${fetched.status}")
             updated
         }.onFailure { err ->
+            logEvent("refresh", "FAIL ${System.currentTimeMillis() - t0}ms ${formatThrowable(err)}")
             recordError(err)
         }
     }
@@ -170,11 +199,14 @@ class KefWidgetRepository(
         target: Int,
         snapshot: KefWidgetUiState
     ): Result<KefWidgetUiState> {
+        val t0 = System.currentTimeMillis()
         return runCatching {
             gateway.setVolume(host, target)
             storage.save(snapshot)
+            logEvent("setVol($target)", "OK ${System.currentTimeMillis() - t0}ms")
             snapshot
         }.onFailure { err ->
+            logEvent("setVol($target)", "FAIL ${System.currentTimeMillis() - t0}ms ${formatThrowable(err)}")
             recordError(err)
         }
     }

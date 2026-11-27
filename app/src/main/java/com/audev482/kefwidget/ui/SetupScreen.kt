@@ -37,12 +37,15 @@ import kotlinx.coroutines.launch
 @Composable
 fun SetupScreen(
     uiState: KefWidgetUiState,
+    diagnostics: List<String>,
     hasLocalNetworkPermission: Boolean,
     onRequestLocalNetworkPermission: () -> Unit,
     onOpenAppSettings: () -> Unit,
     onDiscover: suspend () -> Result<List<DiscoveredSpeaker>>,
     onSaveSpeaker: suspend (host: String, name: String, model: String) -> Result<KefWidgetUiState>,
     onRefresh: suspend () -> Result<KefWidgetUiState>,
+    onTestVolumeDelta: suspend (Int) -> Result<KefWidgetUiState>,
+    onClearDiagnostics: () -> Unit,
     onPinWidget: () -> Boolean
 ) {
     val scope = rememberCoroutineScope()
@@ -285,6 +288,45 @@ fun SetupScreen(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.primary
                 )
+            }
+
+            Card(modifier = Modifier.fillMaxWidth()) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = "Diagnostics",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(onClick = { scope.launch { onTestVolumeDelta(-1) } }) {
+                            Text("Test -1")
+                        }
+                        OutlinedButton(onClick = { scope.launch { onTestVolumeDelta(+1) } }) {
+                            Text("Test +1")
+                        }
+                        OutlinedButton(onClick = onClearDiagnostics) {
+                            Text("Clear")
+                        }
+                    }
+                    if (diagnostics.isEmpty()) {
+                        Text(
+                            text = "No events yet. Tap a widget button or Test -1/+1 above.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    } else {
+                        diagnostics.forEach { line ->
+                            Text(
+                                text = line,
+                                style = MaterialTheme.typography.bodySmall,
+                                fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace
+                            )
+                        }
+                    }
+                }
             }
         }
     }

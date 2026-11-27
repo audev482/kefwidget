@@ -66,10 +66,12 @@ class MainActivity : ComponentActivity() {
             }
 
             val uiState by app.repository.state.collectAsState()
+            val diagnostics by app.repository.diagnostics.collectAsState()
 
             MaterialTheme(colorScheme = colorScheme) {
                 SetupScreen(
                     uiState = uiState,
+                    diagnostics = diagnostics,
                     hasLocalNetworkPermission = hasLocalNetworkPermission,
                     onRequestLocalNetworkPermission = {
                         localNetworkPermissionLauncher.launch(
@@ -82,6 +84,8 @@ class MainActivity : ComponentActivity() {
                         app.repository.saveSpeaker(host, name, model)
                     },
                     onRefresh = { app.repository.refreshState() },
+                    onTestVolumeDelta = { delta -> app.repository.adjustVolume(delta) },
+                    onClearDiagnostics = { app.repository.clearDiagnostics() },
                     onPinWidget = { requestPinWidget() }
                 )
             }
