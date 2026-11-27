@@ -64,8 +64,10 @@ class KefWidgetRepositoryTest {
             this.volume = volume
         }
 
-        override suspend fun setMute(host: String, muted: Boolean) {
+        override suspend fun setMute(host: String, muted: Boolean, restoreVolume: Int) {
+            if (shouldFail) throw RuntimeException("Mute failed")
             this.muted = muted
+            this.volume = if (muted) 0 else restoreVolume
         }
 
         override suspend fun setSource(host: String, source: PhysicalSource) {
@@ -124,6 +126,12 @@ class KefWidgetRepositoryTest {
 
         repo.toggleMute()
         assertTrue(repo.state.value.live.isMuted)
+        assertEquals(0, repo.state.value.live.volume)
+        assertEquals(45, repo.state.value.live.lastNonZeroVolume)
+
+        repo.toggleMute()
+        assertFalse(repo.state.value.live.isMuted)
+        assertEquals(45, repo.state.value.live.volume)
 
         repo.adjustVolume(+1)
         assertEquals(46, repo.state.value.live.volume)

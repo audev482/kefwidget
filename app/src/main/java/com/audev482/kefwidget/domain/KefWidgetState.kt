@@ -16,6 +16,7 @@ data class SpeakerLiveState(
     val status: SpeakerStatus = SpeakerStatus.STANDBY,
     val source: PhysicalSource = PhysicalSource.WIFI,
     val volume: Int = 0,
+    val lastNonZeroVolume: Int = 30,
     val isMuted: Boolean = false,
     val playbackState: PlaybackState = PlaybackState.STOPPED,
     val trackTitle: String = "",

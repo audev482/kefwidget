@@ -41,8 +41,14 @@ class KefWidgetProvider : AppWidgetProvider() {
         app.appScope.launch {
             try {
                 withTimeoutOrNull(WIDGET_UPDATE_TIMEOUT_MS) {
-                    app.repository.initialize()
-                    val refreshed = app.repository.refreshState().getOrDefault(app.repository.state.value)
+                    val cached = app.repository.initialize()
+                    for (widgetId in appWidgetIds) {
+                        appWidgetManager.updateAppWidget(
+                            widgetId,
+                            buildResponsiveRemoteViews(context, cached)
+                        )
+                    }
+                    val refreshed = app.repository.refreshState().getOrDefault(cached)
                     for (widgetId in appWidgetIds) {
                         appWidgetManager.updateAppWidget(
                             widgetId,
@@ -198,7 +204,12 @@ class KefWidgetProvider : AppWidgetProvider() {
             } else {
                 R.drawable.bg_btn_control
             }
+            val powerTextColor = ContextCompat.getColor(
+                context,
+                if (state.live.isAwake) R.color.accent_on_primary else R.color.text_primary
+            )
             views.setInt(R.id.btn_power, "setBackgroundResource", powerBg)
+            views.setTextColor(R.id.btn_power, powerTextColor)
             views.setOnClickPendingIntent(
                 R.id.btn_power,
                 actionIntent(context, KefWidgetActionReceiver.ACTION_POWER, RC_POWER)
@@ -223,7 +234,12 @@ class KefWidgetProvider : AppWidgetProvider() {
             } else {
                 R.drawable.bg_pill_volume
             }
+            val volTextColor = ContextCompat.getColor(
+                context,
+                if (state.live.isMuted) R.color.accent_muted_text else R.color.text_primary
+            )
             views.setInt(R.id.tv_volume_value, "setBackgroundResource", volBg)
+            views.setTextColor(R.id.tv_volume_value, volTextColor)
 
             views.setOnClickPendingIntent(
                 R.id.btn_vol_down_5,
@@ -261,7 +277,12 @@ class KefWidgetProvider : AppWidgetProvider() {
             } else {
                 R.drawable.bg_btn_control
             }
+            val muteTextColor = ContextCompat.getColor(
+                context,
+                if (state.live.isMuted) R.color.accent_on_primary else R.color.text_primary
+            )
             views.setInt(R.id.btn_mute, "setBackgroundResource", muteBg)
+            views.setTextColor(R.id.btn_mute, muteTextColor)
 
             views.setOnClickPendingIntent(
                 R.id.btn_prev,

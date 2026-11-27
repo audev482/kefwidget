@@ -7,6 +7,8 @@ import com.kef.lsxii.model.DiscoveredSpeaker
 import com.kef.lsxii.model.enums.PhysicalSource
 import com.kef.lsxii.model.enums.PlaybackState
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 
 interface KefSpeakerGateway {
@@ -15,7 +17,7 @@ interface KefSpeakerGateway {
     suspend fun fetchSpeakerInfo(host: String): Pair<String, String>
     suspend fun setPower(host: String, turnOn: Boolean)
     suspend fun setVolume(host: String, volume: Int)
-    suspend fun setMute(host: String, muted: Boolean)
+    suspend fun setMute(host: String, muted: Boolean, restoreVolume: Int)
     suspend fun setSource(host: String, source: PhysicalSource)
     suspend fun playPause(host: String)
     suspend fun nextTrack(host: String)
@@ -24,7 +26,6 @@ interface KefSpeakerGateway {
 
 class DefaultKefSpeakerGateway : KefSpeakerGateway {
     private val speakers = mutableMapOf<String, KefSpeaker>()
-    private val preMuteVolumes = mutableMapOf<String, Int>()
 
     @Synchronized
     private fun speakerFor(host: String): KefSpeaker {
@@ -39,61 +40,64 @@ class DefaultKefSpeakerGateway : KefSpeakerGateway {
 
     override suspend fun fetchSpeakerInfo(host: String): Pair<String, String> = withContext(Dispatchers.IO) {
         val speaker = speakerFor(host)
-        val name = runCatching { speaker.deviceInfo.getDeviceName() }.getOrNull().orEmpty()
-        val model = runCatching { speaker.deviceInfo.getModelName() }.getOrNull().orEmpty()
-        name to model
+        coroutineScope {
+            val name = async { runCatching { speaker.deviceInfo.getDeviceName() }.getOrNull().orEmpty() }
+            val model = async { runCatching { speaker.deviceInfo.getModelName() }.getOrNull().orEmpty() }
+            name.await() to model.await()
+        }
     }
 
     override suspend fun fetchLiveState(host: String): SpeakerLiveState = withContext(Dispatchers.IO) {
         val speaker = speakerFor(host)
         val status = speaker.power.getStatus()
-        val source = runCatching { speaker.source.getSource() }.getOrDefault(PhysicalSource.WIFI)
-        val volume = runCatching { speaker.volume.getVolume() }.getOrDefault(0)
-        val playback = runCatching { speaker.player.getPlaybackState() }
-            .getOrDefault(PlaybackState.STOPPED)
-        val title = runCatching { speaker.player.getCurrentTitle() }.getOrNull().orEmpty()
-        val artist = runCatching { speaker.player.getCurrentArtist() }.getOrNull().orEmpty()
+        coroutineScope {
+            val sourceDeferred = async {
+                runCatching { speaker.source.getSource() }.getOrDefault(PhysicalSource.WIFI)
+            }
+            val volumeDeferred = async {
+                runCatching { speaker.volume.getVolume() }.getOrDefault(0)
+            }
+            val playerDeferred = async {
+                runCatching { speaker.player.getPlayerData() }.getOrNull()
+            }
 
-        SpeakerLiveState(
-            status = status,
-            source = source,
-            volume = volume,
-            isMuted = volume == 0,
-            playbackState = playback,
-            trackTitle = title,
-            trackArtist = artist,
-            lastUpdatedMs = System.currentTimeMillis(),
-            isOnline = true,
-            errorMessage = null
-        )
+            val source = sourceDeferred.await()
+            val volume = volumeDeferred.await()
+            val playerData = playerDeferred.await()
+
+            SpeakerLiveState(
+                status = status,
+                source = source,
+                volume = volume,
+                lastNonZeroVolume = if (volume > 0) volume else 30,
+                isMuted = volume == 0,
+                playbackState = playerData?.state ?: PlaybackState.STOPPED,
+                trackTitle = playerData?.trackRoles?.title.orEmpty(),
+                trackArtist = playerData?.trackRoles?.mediaData?.metaData?.artist.orEmpty(),
+                lastUpdatedMs = System.currentTimeMillis(),
+                isOnline = true,
+                errorMessage = null
+            )
+        }
     }
 
     override suspend fun setPower(host: String, turnOn: Boolean) = withContext(Dispatchers.IO) {
         val speaker = speakerFor(host)
-        if (turnOn) {
-            speaker.power.powerOn()
-        } else {
-            speaker.power.standby()
-        }
+        if (turnOn) speaker.power.powerOn() else speaker.power.standby()
         Unit
     }
 
     override suspend fun setVolume(host: String, volume: Int) = withContext(Dispatchers.IO) {
-        val clamped = volume.coerceIn(0, 100)
-        if (clamped > 0) preMuteVolumes[host] = clamped
-        speakerFor(host).volume.setVolume(clamped)
+        speakerFor(host).volume.setVolume(volume.coerceIn(0, 100))
         Unit
     }
 
-    override suspend fun setMute(host: String, muted: Boolean) = withContext(Dispatchers.IO) {
+    override suspend fun setMute(host: String, muted: Boolean, restoreVolume: Int) = withContext(Dispatchers.IO) {
         val speaker = speakerFor(host)
         if (muted) {
-            val current = runCatching { speaker.volume.getVolume() }.getOrDefault(0)
-            if (current > 0) preMuteVolumes[host] = current
             speaker.volume.mute()
         } else {
-            val restore = preMuteVolumes[host]?.takeIf { it > 0 } ?: 30
-            speaker.volume.setVolume(restore)
+            speaker.volume.setVolume(restoreVolume.coerceIn(1, 100))
         }
         Unit
     }

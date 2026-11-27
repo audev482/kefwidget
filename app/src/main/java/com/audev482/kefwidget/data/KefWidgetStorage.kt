@@ -28,6 +28,7 @@ class DataStoreKefWidgetStorage(private val context: Context) : KefWidgetStorage
         val STATUS = stringPreferencesKey("live_status")
         val SOURCE = stringPreferencesKey("live_source")
         val VOLUME = intPreferencesKey("live_volume")
+        val LAST_NON_ZERO_VOLUME = intPreferencesKey("live_last_non_zero_volume")
         val MUTED = booleanPreferencesKey("live_muted")
         val PLAYBACK = stringPreferencesKey("live_playback")
         val TRACK_TITLE = stringPreferencesKey("live_track_title")
@@ -49,6 +50,7 @@ class DataStoreKefWidgetStorage(private val context: Context) : KefWidgetStorage
                 status = KefWidgetDomain.statusFromApiName(prefs[Keys.STATUS]),
                 source = KefWidgetDomain.sourceFromApiName(prefs[Keys.SOURCE]),
                 volume = prefs[Keys.VOLUME] ?: 0,
+                lastNonZeroVolume = (prefs[Keys.LAST_NON_ZERO_VOLUME] ?: 30).coerceIn(1, 100),
                 isMuted = prefs[Keys.MUTED] ?: false,
                 playbackState = KefWidgetDomain.playbackFromApiName(prefs[Keys.PLAYBACK]),
                 trackTitle = prefs[Keys.TRACK_TITLE].orEmpty(),
@@ -68,6 +70,7 @@ class DataStoreKefWidgetStorage(private val context: Context) : KefWidgetStorage
             prefs[Keys.STATUS] = state.live.status.name
             prefs[Keys.SOURCE] = state.live.source.name
             prefs[Keys.VOLUME] = state.live.volume
+            prefs[Keys.LAST_NON_ZERO_VOLUME] = state.live.lastNonZeroVolume.coerceIn(1, 100)
             prefs[Keys.MUTED] = state.live.isMuted
             prefs[Keys.PLAYBACK] = state.live.playbackState.name
             prefs[Keys.TRACK_TITLE] = state.live.trackTitle
