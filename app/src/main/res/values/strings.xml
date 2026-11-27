@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">KEF Remote Widget</string>
+    <string name="widget_name">KEF Speaker Remote</string>
+    <string name="widget_description">Dense remote control widget for KEF LSX II speakers: power, volume, mute, playback, and instant source switching.</string>
+</resources>
