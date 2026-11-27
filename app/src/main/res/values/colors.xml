@@ -23,4 +23,7 @@
 
     <color name="widget_compact_bg">#FFDBEAFE</color>
     <color name="widget_compact_stroke">#FF93C5FD</color>
+
+    <color name="ripple_control">#331D4ED8</color>
+    <color name="ripple_on_accent">#4DFFFFFF</color>
 </resources>
