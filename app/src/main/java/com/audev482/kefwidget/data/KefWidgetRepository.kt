@@ -112,7 +112,7 @@ class KefWidgetRepository(
                 )
             )
             persistAndNotify(optimistic)
-            refreshStateLocked().getOrDefault(optimistic)
+            if (turnOn) refreshStateLocked().getOrDefault(optimistic) else optimistic
         }.onFailure { err ->
             recordErrorLocked(err)
         }
@@ -125,19 +125,23 @@ class KefWidgetRepository(
 
         val current = _state.value.live
         val target = KefWidgetDomain.clampVolume(current.volume + delta)
+        val optimistic = _state.value.copy(
+            live = current.copy(
+                volume = target,
+                lastNonZeroVolume = if (target > 0) target else current.lastNonZeroVolume,
+                isMuted = target == 0,
+                isOnline = true,
+                errorMessage = null,
+                lastUpdatedMs = System.currentTimeMillis()
+            )
+        )
+        // Update widget immediately for instant feedback before network round-trip
+        _state.value = optimistic
+        widgetUpdater.updateWidgets(optimistic)
+
         runCatching {
             gateway.setVolume(host, target)
-            val optimistic = _state.value.copy(
-                live = current.copy(
-                    volume = target,
-                    lastNonZeroVolume = if (target > 0) target else current.lastNonZeroVolume,
-                    isMuted = target == 0,
-                    isOnline = true,
-                    errorMessage = null,
-                    lastUpdatedMs = System.currentTimeMillis()
-                )
-            )
-            persistAndNotify(optimistic)
+            storage.save(optimistic)
             optimistic
         }.onFailure { err ->
             recordErrorLocked(err)

@@ -30,16 +30,37 @@ class DefaultKefSpeakerGateway : KefSpeakerGateway {
     @Synchronized
     private fun speakerFor(host: String): KefSpeaker {
         return speakers.getOrPut(host) {
-            KefSpeaker(host = host, connectTimeoutMs = 3_000L, readTimeoutMs = 4_000L)
+            KefSpeaker(host = host, connectTimeoutMs = 1_500L, readTimeoutMs = 2_500L)
         }
     }
 
-    override suspend fun discoverSpeakers(): List<DiscoveredSpeaker> = withContext(Dispatchers.IO) {
-        KefSpeakerDiscovery.discover(timeoutMs = 3_500L)
+    @Synchronized
+    private fun resetSpeaker(host: String) {
+        speakers.remove(host)?.let { old ->
+            runCatching { old.close() }
+        }
     }
 
-    override suspend fun fetchSpeakerInfo(host: String): Pair<String, String> = withContext(Dispatchers.IO) {
-        val speaker = speakerFor(host)
+    /**
+     * Executes [block] against the cached [KefSpeaker] for [host]. If the first attempt fails
+     * (e.g., stale keep-alive socket after Android Doze or Wi-Fi power-save), evicts the client
+     * and retries once on a fresh connection.
+     */
+    private suspend fun <T> withRetry(host: String, block: suspend (KefSpeaker) -> T): T =
+        withContext(Dispatchers.IO) {
+            try {
+                block(speakerFor(host))
+            } catch (first: Exception) {
+                resetSpeaker(host)
+                block(speakerFor(host))
+            }
+        }
+
+    override suspend fun discoverSpeakers(): List<DiscoveredSpeaker> = withContext(Dispatchers.IO) {
+        KefSpeakerDiscovery.discover(timeoutMs = 3_000L)
+    }
+
+    override suspend fun fetchSpeakerInfo(host: String): Pair<String, String> = withRetry(host) { speaker ->
         coroutineScope {
             val name = async { runCatching { speaker.deviceInfo.getDeviceName() }.getOrNull().orEmpty() }
             val model = async { runCatching { speaker.deviceInfo.getModelName() }.getOrNull().orEmpty() }
@@ -47,10 +68,9 @@ class DefaultKefSpeakerGateway : KefSpeakerGateway {
         }
     }
 
-    override suspend fun fetchLiveState(host: String): SpeakerLiveState = withContext(Dispatchers.IO) {
-        val speaker = speakerFor(host)
-        val status = speaker.power.getStatus()
+    override suspend fun fetchLiveState(host: String): SpeakerLiveState = withRetry(host) { speaker ->
         coroutineScope {
+            val statusDeferred = async { speaker.power.getStatus() }
             val sourceDeferred = async {
                 runCatching { speaker.source.getSource() }.getOrDefault(PhysicalSource.WIFI)
             }
@@ -61,6 +81,7 @@ class DefaultKefSpeakerGateway : KefSpeakerGateway {
                 runCatching { speaker.player.getPlayerData() }.getOrNull()
             }
 
+            val status = statusDeferred.await()
             val source = sourceDeferred.await()
             val volume = volumeDeferred.await()
             val playerData = playerDeferred.await()
@@ -81,19 +102,17 @@ class DefaultKefSpeakerGateway : KefSpeakerGateway {
         }
     }
 
-    override suspend fun setPower(host: String, turnOn: Boolean) = withContext(Dispatchers.IO) {
-        val speaker = speakerFor(host)
+    override suspend fun setPower(host: String, turnOn: Boolean) = withRetry(host) { speaker ->
         if (turnOn) speaker.power.powerOn() else speaker.power.standby()
         Unit
     }
 
-    override suspend fun setVolume(host: String, volume: Int) = withContext(Dispatchers.IO) {
-        speakerFor(host).volume.setVolume(volume.coerceIn(0, 100))
+    override suspend fun setVolume(host: String, volume: Int) = withRetry(host) { speaker ->
+        speaker.volume.setVolume(volume.coerceIn(0, 100))
         Unit
     }
 
-    override suspend fun setMute(host: String, muted: Boolean, restoreVolume: Int) = withContext(Dispatchers.IO) {
-        val speaker = speakerFor(host)
+    override suspend fun setMute(host: String, muted: Boolean, restoreVolume: Int) = withRetry(host) { speaker ->
         if (muted) {
             speaker.volume.mute()
         } else {
@@ -102,23 +121,23 @@ class DefaultKefSpeakerGateway : KefSpeakerGateway {
         Unit
     }
 
-    override suspend fun setSource(host: String, source: PhysicalSource) = withContext(Dispatchers.IO) {
-        speakerFor(host).source.setSource(source)
+    override suspend fun setSource(host: String, source: PhysicalSource) = withRetry(host) { speaker ->
+        speaker.source.setSource(source)
         Unit
     }
 
-    override suspend fun playPause(host: String) = withContext(Dispatchers.IO) {
-        speakerFor(host).player.togglePlayPause()
+    override suspend fun playPause(host: String) = withRetry(host) { speaker ->
+        speaker.player.togglePlayPause()
         Unit
     }
 
-    override suspend fun nextTrack(host: String) = withContext(Dispatchers.IO) {
-        speakerFor(host).player.next()
+    override suspend fun nextTrack(host: String) = withRetry(host) { speaker ->
+        speaker.player.next()
         Unit
     }
 
-    override suspend fun previousTrack(host: String) = withContext(Dispatchers.IO) {
-        speakerFor(host).player.previous()
+    override suspend fun previousTrack(host: String) = withRetry(host) { speaker ->
+        speaker.player.previous()
         Unit
     }
 }
