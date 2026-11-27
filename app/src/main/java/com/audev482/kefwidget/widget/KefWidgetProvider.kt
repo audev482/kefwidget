@@ -210,6 +210,7 @@ class KefWidgetProvider : AppWidgetProvider() {
             )
             views.setInt(R.id.btn_power, "setBackgroundResource", powerBg)
             views.setTextColor(R.id.btn_power, powerTextColor)
+            views.setTextViewText(R.id.btn_power, if (state.live.isAwake) "ON" else "OFF")
             views.setOnClickPendingIntent(
                 R.id.btn_power,
                 actionIntent(context, KefWidgetActionReceiver.ACTION_POWER, RC_POWER)

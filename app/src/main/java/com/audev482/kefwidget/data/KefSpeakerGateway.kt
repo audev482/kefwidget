@@ -6,6 +6,7 @@ import com.kef.lsxii.client.KefSpeakerDiscovery
 import com.kef.lsxii.model.DiscoveredSpeaker
 import com.kef.lsxii.model.enums.PhysicalSource
 import com.kef.lsxii.model.enums.PlaybackState
+import com.kef.lsxii.model.values.KefValue
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -77,6 +78,12 @@ class DefaultKefSpeakerGateway : KefSpeakerGateway {
             val volumeDeferred = async {
                 runCatching { speaker.volume.getVolume() }.getOrDefault(0)
             }
+            val muteDeferred = async<Boolean?> {
+                runCatching {
+                    val v = speaker.transport.getData("settings:/mediaPlayer/mute")
+                    (v as? KefValue.BoolValue)?.value
+                }.getOrNull()
+            }
             val playerDeferred = async {
                 runCatching { speaker.player.getPlayerData() }.getOrNull()
             }
@@ -84,6 +91,7 @@ class DefaultKefSpeakerGateway : KefSpeakerGateway {
             val status = statusDeferred.await()
             val source = sourceDeferred.await()
             val volume = volumeDeferred.await()
+            val isMuted = muteDeferred.await() ?: (volume == 0)
             val playerData = playerDeferred.await()
 
             SpeakerLiveState(
@@ -91,7 +99,7 @@ class DefaultKefSpeakerGateway : KefSpeakerGateway {
                 source = source,
                 volume = volume,
                 lastNonZeroVolume = if (volume > 0) volume else 30,
-                isMuted = volume == 0,
+                isMuted = isMuted,
                 playbackState = playerData?.state ?: PlaybackState.STOPPED,
                 trackTitle = playerData?.trackRoles?.title.orEmpty(),
                 trackArtist = playerData?.trackRoles?.mediaData?.metaData?.artist.orEmpty(),
@@ -113,10 +121,19 @@ class DefaultKefSpeakerGateway : KefSpeakerGateway {
     }
 
     override suspend fun setMute(host: String, muted: Boolean, restoreVolume: Int) = withRetry(host) { speaker ->
-        if (muted) {
-            speaker.volume.mute()
-        } else {
-            speaker.volume.setVolume(restoreVolume.coerceIn(1, 100))
+        val usedNativeMute = runCatching {
+            speaker.transport.setData(
+                path = "settings:/mediaPlayer/mute",
+                value = KefValue.BoolValue(muted)
+            )
+            true
+        }.getOrDefault(false)
+        if (!usedNativeMute) {
+            if (muted) {
+                speaker.volume.mute()
+            } else {
+                speaker.volume.setVolume(restoreVolume.coerceIn(1, 100))
+            }
         }
         Unit
     }
