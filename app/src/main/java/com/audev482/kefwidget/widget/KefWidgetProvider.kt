@@ -343,6 +343,7 @@ class KefWidgetProvider : AppWidgetProvider() {
         private fun actionIntent(context: Context, action: String, requestCode: Int): PendingIntent {
             val intent = Intent(context, KefWidgetActionReceiver::class.java).apply {
                 this.action = action
+                addFlags(Intent.FLAG_RECEIVER_FOREGROUND)
             }
             return PendingIntent.getBroadcast(
                 context,
@@ -356,6 +357,7 @@ class KefWidgetProvider : AppWidgetProvider() {
             val intent = Intent(context, KefWidgetActionReceiver::class.java).apply {
                 action = KefWidgetActionReceiver.ACTION_VOLUME_DELTA
                 putExtra(KefWidgetActionReceiver.EXTRA_VOLUME_DELTA, delta)
+                addFlags(Intent.FLAG_RECEIVER_FOREGROUND)
             }
             return PendingIntent.getBroadcast(
                 context,
@@ -369,6 +371,7 @@ class KefWidgetProvider : AppWidgetProvider() {
             val intent = Intent(context, KefWidgetActionReceiver::class.java).apply {
                 action = KefWidgetActionReceiver.ACTION_SELECT_SOURCE
                 putExtra(KefWidgetActionReceiver.EXTRA_SOURCE_NAME, source.name)
+                addFlags(Intent.FLAG_RECEIVER_FOREGROUND)
             }
             return PendingIntent.getBroadcast(
                 context,
