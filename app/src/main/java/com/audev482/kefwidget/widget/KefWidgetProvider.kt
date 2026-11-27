@@ -341,11 +341,10 @@ class KefWidgetProvider : AppWidgetProvider() {
         }
 
         private fun actionIntent(context: Context, action: String, requestCode: Int): PendingIntent {
-            val intent = Intent(context, KefWidgetActionReceiver::class.java).apply {
+            val intent = Intent(context, KefWidgetActionService::class.java).apply {
                 this.action = action
-                addFlags(Intent.FLAG_RECEIVER_FOREGROUND)
             }
-            return PendingIntent.getBroadcast(
+            return PendingIntent.getForegroundService(
                 context,
                 requestCode,
                 intent,
@@ -354,12 +353,11 @@ class KefWidgetProvider : AppWidgetProvider() {
         }
 
         private fun volumeDeltaIntent(context: Context, delta: Int, requestCode: Int): PendingIntent {
-            val intent = Intent(context, KefWidgetActionReceiver::class.java).apply {
+            val intent = Intent(context, KefWidgetActionService::class.java).apply {
                 action = KefWidgetActionReceiver.ACTION_VOLUME_DELTA
                 putExtra(KefWidgetActionReceiver.EXTRA_VOLUME_DELTA, delta)
-                addFlags(Intent.FLAG_RECEIVER_FOREGROUND)
             }
-            return PendingIntent.getBroadcast(
+            return PendingIntent.getForegroundService(
                 context,
                 requestCode,
                 intent,
@@ -368,12 +366,11 @@ class KefWidgetProvider : AppWidgetProvider() {
         }
 
         private fun sourceIntent(context: Context, source: PhysicalSource, requestCode: Int): PendingIntent {
-            val intent = Intent(context, KefWidgetActionReceiver::class.java).apply {
+            val intent = Intent(context, KefWidgetActionService::class.java).apply {
                 action = KefWidgetActionReceiver.ACTION_SELECT_SOURCE
                 putExtra(KefWidgetActionReceiver.EXTRA_SOURCE_NAME, source.name)
-                addFlags(Intent.FLAG_RECEIVER_FOREGROUND)
             }
-            return PendingIntent.getBroadcast(
+            return PendingIntent.getForegroundService(
                 context,
                 requestCode,
                 intent,

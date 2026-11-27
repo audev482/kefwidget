@@ -5,6 +5,7 @@
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
     <uses-permission android:name="android.permission.ACCESS_LOCAL_NETWORK" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
 
     <application
         android:name=".KefWidgetApp"
@@ -40,5 +41,10 @@
         <receiver
             android:name=".widget.KefWidgetActionReceiver"
             android:exported="false" />
+
+        <service
+            android:name=".widget.KefWidgetActionService"
+            android:exported="false"
+            android:foregroundServiceType="shortService" />
     </application>
 </manifest>
