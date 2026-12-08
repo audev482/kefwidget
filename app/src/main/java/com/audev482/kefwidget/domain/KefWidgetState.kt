@@ -68,6 +68,7 @@ object KefWidgetDomain {
         PhysicalSource.OPTICAL -> "Optical"
         PhysicalSource.COAXIAL -> "Coax"
         PhysicalSource.ANALOG -> "AUX"
+        PhysicalSource.USB -> "USB"
         PhysicalSource.POWER_ON -> "Power On"
         PhysicalSource.STANDBY -> "Standby"
     }

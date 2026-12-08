@@ -310,7 +310,7 @@ class KefWidgetProvider : AppWidgetProvider() {
                 Triple(R.id.btn_src_bt, PhysicalSource.BLUETOOTH, RC_SRC_BT),
                 Triple(R.id.btn_src_tv, PhysicalSource.TV, RC_SRC_TV),
                 Triple(R.id.btn_src_opt, PhysicalSource.OPTICAL, RC_SRC_OPT),
-                Triple(R.id.btn_src_usb, PhysicalSource.COAXIAL, RC_SRC_USB),
+                Triple(R.id.btn_src_usb, PhysicalSource.USB, RC_SRC_USB),
                 Triple(R.id.btn_src_aux, PhysicalSource.ANALOG, RC_SRC_AUX)
             )
             val activeTextColor = ContextCompat.getColor(context, R.color.accent_on_primary)
